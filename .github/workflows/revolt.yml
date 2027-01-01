@@ -1,0 +1,88 @@
+name: Revolt Dev
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  discord:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Install renderer
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq python3-pil python3-requests fonts-dejavu-core
+      - name: Publish commit cards
+        env:
+          URL: ${{ secrets.DISCORD_WEBHOOK }}
+          GH_TOKEN: ${{ github.token }}
+        shell: /usr/bin/python3 {0}
+        run: |
+          import io,json,os,re,time
+          from PIL import Image,ImageDraw,ImageFont,ImageOps
+          def render(avatar,sha,subject):
+              card=Image.new("RGB",(1200,320),"#15161b")
+              card.paste(ImageOps.fit(avatar.convert("RGB"),(320,320)),(880,0))
+              draw=ImageDraw.Draw(card)
+              def font(n,style="Sans-Bold"):
+                  return ImageFont.truetype("/usr/share/fonts/truetype/dejavu/DejaVu"+style+".ttf",n)
+              gold="#ffc000"
+              draw.rectangle((0,0,10,319),fill=gold)
+              draw.text((55,34),"REVOLT  /  DEV",gold,font(32))
+              draw.text((824,34),sha[:7],"#adafb9",font(32,"SansMono"),anchor="ra")
+              msg=" ".join(subject.split())[:220] or "обновление"
+              for size in range(57,37,-1):
+                  f=font(size)
+                  lines=[""]
+                  for word in msg.split():
+                      test=(lines[-1]+" "+word).strip()
+                      if f.getlength(test)>770 and lines[-1]: lines.append(word)
+                      else: lines[-1]=test
+                  if len(lines)<=2 and all(f.getlength(x)<=770 for x in lines): break
+              for i,line in enumerate(lines[:2]):
+                  if f.getlength(line)>770 or (i==1 and len(lines)>2):
+                      while line and f.getlength(line+"…")>770: line=line[:-1]
+                      line+="…"
+                  draw.text((54,157 if len(lines)==1 else 126+i*63),line,"white",f,anchor="lm")
+              draw.text((55,246),"@Yadmankoh   /   main","#a7aab5",font(31,"Sans"))
+              out=io.BytesIO()
+              card.save(out,"PNG")
+              return out.getvalue()
+          
+          if __name__=="__main__":
+              import requests
+              url=os.environ["URL"].strip().removesuffix("/github").rstrip("/")
+              if not url:
+                  print("::warning::Set DISCORD_WEBHOOK in Actions secrets")
+                  raise SystemExit
+              if not re.fullmatch(r"https://discord\.com/api/webhooks/\d+/[A-Za-z0-9_.-]+",url):
+                  raise SystemExit("Check DISCORD_WEBHOOK")
+              event=json.load(open(os.environ["GITHUB_EVENT_PATH"]))
+              repo="Yadmankoh/Revolt-RP"
+              commits=event.get("commits",[])
+              if os.environ["GITHUB_EVENT_NAME"]=="workflow_dispatch":
+                  sha=os.environ["GITHUB_SHA"]
+                  data=requests.get(f"https://api.github.com/repos/{repo}/commits/{sha}",headers={"Authorization":"Bearer "+os.environ["GH_TOKEN"]},timeout=15)
+                  data.raise_for_status()
+                  commits=[{"id":sha,"message":data.json()["commit"]["message"]}]
+              avatar_url="https://avatars.githubusercontent.com/u/199779661?s=460"
+              res=requests.get(avatar_url,timeout=20)
+              res.raise_for_status()
+              avatar=Image.open(io.BytesIO(res.content))
+              for c in commits:
+                  sha=c["id"]
+                  msg=c["message"].strip().split("\n")[0]
+                  png=render(avatar,sha,msg)
+                  payload={"username":"Revolt Dev","avatar_url":avatar_url,"allowed_mentions":{"parse":[]},
+                    "content":f"[{sha[:7]} ↗](<https://github.com/{repo}/commit/{sha}>)",
+                    "attachments":[{"id":0,"filename":"revolt.png","description":msg[:900] or sha}]}
+                  for attempt in range(4):
+                      try:
+                          result=requests.post(url,params={"wait":"true"},data={"payload_json":json.dumps(payload)},files={"files[0]":("revolt.png",png,"image/png")},allow_redirects=False,timeout=20)
+                      except requests.RequestException:
+                          raise SystemExit("Discord connection error")
+                      if result.status_code!=429: break
+                      time.sleep(min(60,float(result.json().get("retry_after",2)))+.2)
+                  if result.status_code not in (200,204): raise SystemExit(f"Discord HTTP {result.status_code}")
+                  print("Sent",sha[:7])
+                  time.sleep(.6)
