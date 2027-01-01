@@ -75,7 +75,7 @@ jobs:
                   png=render(avatar,sha,msg)
                   payload={"username":"Revolt Dev","avatar_url":avatar_url,"allowed_mentions":{"parse":[]},
                     "content":f"[{sha[:7]} ↗](<https://github.com/{repo}/commit/{sha}>)",
-                    "attachments":[{"id":0,"filename":"revolt.png","description":msg[:900] or sha}]}
+                    "attachments":[{"id":0,"filename":"revolt.png"}]}
                   for attempt in range(4):
                       try:
                           result=requests.post(url,params={"wait":"true"},data={"payload_json":json.dumps(payload)},files={"files[0]":("revolt.png",png,"image/png")},allow_redirects=False,timeout=20)
